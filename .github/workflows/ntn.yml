@@ -1,0 +1,106 @@
+name: Test Notion CLI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-notion-cli:
+    name: Test ntn on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+
+    steps:
+      - name: Install pinned Notion CLI
+        shell: bash
+        env:
+          NTN_VERSION: "0.22.8"
+        run: |
+          set -euo pipefail
+
+          platform="$(uname -s)/$(uname -m)"
+
+          case "$platform" in
+            Linux/x86_64|Linux/amd64)
+              target="x86_64-unknown-linux-musl"
+              sha256="f0b4b65cac3d11e08f91fd4b8ce20cc2bc7b257a53f44e964f4803feac939a86"
+              ;;
+            Linux/aarch64|Linux/arm64)
+              target="aarch64-unknown-linux-musl"
+              sha256="583a555b7fd3eca5f4ddbf6285110721a294845746cdb06fe582985d5e4ad076"
+              ;;
+            Darwin/x86_64|Darwin/amd64)
+              target="x86_64-apple-darwin"
+              sha256="095c986ab849e565f39115cad8e6bde2752156c95fa3828c2b15b4897c40ab98"
+              ;;
+            Darwin/arm64|Darwin/aarch64)
+              target="aarch64-apple-darwin"
+              sha256="bfce28b432aeb9ee48b8a9dea335dbeeea20c4a9e539e4d56c286c5732503c61"
+              ;;
+            *)
+              echo "Unsupported platform: $platform" >&2
+              exit 1
+              ;;
+          esac
+
+          archive="ntn-${target}.tar.gz"
+          url="https://ntn.dev/releases/v${NTN_VERSION}/${archive}"
+          download_path="${RUNNER_TEMP}/${archive}"
+          extracted_binary="${RUNNER_TEMP}/ntn-${target}/ntn"
+          installed_binary="${RUNNER_TEMP}/ntn"
+
+          echo "Downloading ntn ${NTN_VERSION} for ${target}"
+
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            --proto '=https' \
+            --tlsv1.2 \
+            --output "$download_path" \
+            "$url"
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "${sha256}  ${download_path}" | sha256sum --check
+          elif command -v shasum >/dev/null 2>&1; then
+            echo "${sha256}  ${download_path}" | shasum -a 256 --check
+          else
+            echo "Neither sha256sum nor shasum is available" >&2
+            exit 1
+          fi
+
+          tar -xzf "$download_path" -C "$RUNNER_TEMP"
+
+          if [[ ! -f "$extracted_binary" ]]; then
+            echo "Expected binary not found: $extracted_binary" >&2
+            exit 1
+          fi
+
+          install -m 0755 "$extracted_binary" "$installed_binary"
+
+          actual_version="$("$installed_binary" --version)"
+
+          if [[ "$actual_version" != *"$NTN_VERSION"* ]]; then
+            echo "Version verification failed" >&2
+            echo "Expected: $NTN_VERSION" >&2
+            echo "Received: $actual_version" >&2
+            exit 1
+          fi
+
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          echo "Installed ${actual_version}"
+
+      - name: Smoke test Notion CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          ntn --version
+          ntn --help >/dev/null
